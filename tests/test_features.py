@@ -1,7 +1,7 @@
 import numpy as np
 
-from elliptic_fraud.data import EllipticGraph
-from elliptic_fraud.features import build_feature_matrices, build_structural_features, fit_training_scaler
+from src.data import EllipticGraph
+from src.features import build_feature_matrices, build_structural_features, fit_training_scaler
 
 
 def test_structural_features_are_computed_within_time_steps():

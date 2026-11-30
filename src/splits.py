@@ -6,6 +6,13 @@ from dataclasses import dataclass
 
 import numpy as np
 
+# Expanding-window time-series CV on the labeled 1-34 region.
+EXPANDING_WINDOW_SPECS: tuple[tuple[str, int, int, int], ...] = (
+    ("fold_1", 20, 21, 25),
+    ("fold_2", 25, 26, 30),
+    ("fold_3", 30, 31, 34),
+)
+
 
 @dataclass(frozen=True)
 class TemporalSplit:
@@ -14,6 +21,15 @@ class TemporalSplit:
     final_train: np.ndarray
     test: np.ndarray
     horizon_masks: dict[str, np.ndarray]
+
+
+@dataclass(frozen=True)
+class ExpandingWindowFold:
+    name: str
+    train_end: int
+    val_start: int
+    val_end: int
+    split: TemporalSplit
 
 
 def make_temporal_split(
@@ -50,3 +66,53 @@ def make_temporal_split(
     if min(len(early_train), len(validation), len(final_train), len(test)) == 0:
         raise ValueError("A temporal split is empty; inspect time-step and label values.")
     return TemporalSplit(early_train, validation, final_train, test, masks)
+
+
+def make_expanding_window_folds(
+    y: np.ndarray,
+    time_step: np.ndarray,
+    *,
+    test_start: int = 35,
+    test_end: int = 49,
+) -> list[ExpandingWindowFold]:
+    """Expanding-window folds that never use future steps for training.
+
+    Fold 1: train 1-20, validate 21-25.
+    Fold 2: train 1-25, validate 26-30.
+    Fold 3: train 1-30, validate 31-34.
+    """
+    folds: list[ExpandingWindowFold] = []
+    for name, train_end, val_start, val_end in EXPANDING_WINDOW_SPECS:
+        split = make_temporal_split(
+            y,
+            time_step,
+            validation_start=val_start,
+            train_end=val_end,
+            test_start=test_start,
+            test_end=test_end,
+        )
+        # CV folds must not refit on the validation window.
+        split = TemporalSplit(
+            early_train=split.early_train,
+            validation=split.validation,
+            final_train=split.early_train,
+            test=split.test,
+            horizon_masks=split.horizon_masks,
+        )
+        if time_step[split.early_train].max() > train_end:
+            raise ValueError(f"{name} training window leaks past step {train_end}.")
+        folds.append(
+            ExpandingWindowFold(
+                name=name,
+                train_end=train_end,
+                val_start=val_start,
+                val_end=val_end,
+                split=split,
+            )
+        )
+    return folds
+
+
+def make_final_temporal_split(y: np.ndarray, time_step: np.ndarray) -> TemporalSplit:
+    """Train 1-30, calibrate on 31-34, refit 1-34, test 35-49."""
+    return make_temporal_split(y, time_step, validation_start=31, train_end=34)

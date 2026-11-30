@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 
-from src.experiment import run_experiment
+from src.experiment import DEFAULT_SEEDS, run_experiment
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -19,8 +19,19 @@ def build_parser() -> argparse.ArgumentParser:
         default="all",
         help="Comma-separated subset of: classical,graphsage,node2vec (default: all).",
     )
-    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Run a single seed (overrides --seeds).",
+    )
+    parser.add_argument(
+        "--seeds",
+        default=",".join(str(seed) for seed in DEFAULT_SEEDS),
+        help=f"Comma-separated RNG seeds (default: {','.join(str(s) for s in DEFAULT_SEEDS)}).",
+    )
     parser.add_argument("--graphsage-epochs", type=int, default=20)
+    parser.add_argument("--node2vec-epochs", type=int, default=5)
     return parser
 
 
@@ -35,12 +46,17 @@ def main() -> None:
         raise SystemExit(f"Unknown model group(s): {', '.join(sorted(unknown))}. Choose from {sorted(valid)}.")
     if not requested:
         raise SystemExit("Choose at least one model group.")
+    seeds = tuple(int(item.strip()) for item in args.seeds.split(",") if item.strip())
+    if not seeds:
+        raise SystemExit("Provide at least one seed.")
     run_experiment(
         data_dir=args.data_dir,
         output_dir=args.output_dir,
         models=requested,
         seed=args.seed,
+        seeds=seeds,
         graphsage_epochs=args.graphsage_epochs,
+        node2vec_epochs=args.node2vec_epochs,
     )
 
 
