@@ -1,4 +1,4 @@
-# Elliptic Bitcoin Fraud Detection — MVP v0
+# Elliptic Bitcoin Fraud Detection
 
 **A temporal, imbalanced node-classification benchmark for illicit Bitcoin transactions.**
 
@@ -8,7 +8,7 @@ This repository implements the A4 proposal from Rustem Gilmetdinov, Zamir Safin,
 
 ## MVP scope
 
-| Component | MVP v0 implementation |
+| Component | Implementation |
 |---|---|
 | Dataset | PyG `EllipticBitcoinDataset` |
 | Graph | Directed transaction-flow edges |
