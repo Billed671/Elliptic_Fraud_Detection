@@ -7,3 +7,4 @@ torch==2.14.0
 torch-geometric>=2.5
 xgboost>=2.0
 pytest>=7.4
+matplotlib

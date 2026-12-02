@@ -1,4 +1,4 @@
-# Elliptic Bitcoin Fraud Detection
+# Elliptic Bitcoin Fraud Detection — MVP v1
 
 **A temporal, imbalanced node-classification benchmark for illicit Bitcoin transactions.**
 
@@ -17,7 +17,7 @@ This repository implements the A4 proposal from Rustem Gilmetdinov, Zamir Safin,
 | Structural features | PageRank, degree centrality, clustering coefficient (NetworkX) |
 | Classical baselines | Random Forest and XGBoost, each with raw+time and engineered feature variants |
 | Embedding baseline | Node2Vec embeddings + Logistic Regression |
-| GNN baseline | Two-layer GraphSAGE using original node features and graph structure |
+| GNN baselines | Two-layer GraphSAGE and H2GCN (heterophily-aware; transductive full-graph view) |
 | Primary metric | PR-AUC / average precision |
 | Secondary metrics | Illicit-class F1 and ROC-AUC |
 | Test horizons | Steps 35–39, 40–44, and 45–49 |
@@ -32,7 +32,7 @@ The PyG `Data` object exposes the 165 numeric features but does not expose the t
 
 ## Temporal evaluation protocol
 
-The proposal specifies training on steps **1–34** and testing on **35–49**, with forecast horizons measured from the step-34 cutoff. MVP v0 makes the validation protocol explicit:
+The proposal specifies training on steps **1–34** and testing on **35–49**, with forecast horizons measured from the step-34 cutoff. The validation protocol is:
 
 | Purpose | Time steps | Use |
 |---|---:|---|
@@ -49,7 +49,7 @@ The validation split is chronological and is used only for model comparison and 
 
 ### What this split does and does not claim
 
-This is a **temporal holdout benchmark**, not a fully prospective simulation in which the model at step 34 must forecast unseen node features before those transactions arrive. GraphSAGE receives the complete graph as a transductive input, and Node2Vec is intentionally trained on the observed full graph topology. Neither method sees test labels, but both can see test-node connectivity; Node2Vec is therefore explicitly a transductive topology-only baseline. Use a separate inductive/streaming protocol before making deployment claims.
+This is a **temporal holdout benchmark**, not a fully prospective simulation in which the model at step 34 must forecast unseen node features before those transactions arrive. GraphSAGE, H2GCN, and Node2Vec receive the complete graph as a transductive input. None of these methods sees test labels, but all can see test-node connectivity; Node2Vec is therefore explicitly a transductive topology-only baseline. Use a separate inductive/streaming protocol before making deployment claims.
 
 Structural metrics are computed separately within each time-step-induced subgraph. PageRank is computed on the directed graph; degree centrality and clustering coefficient are computed on its undirected projection. This prevents an edge from a different time step from contributing to a node's structural feature.
 
@@ -66,10 +66,12 @@ elliptic-fraud-mvp/
 │   ├── experiment.py               # end-to-end orchestration
 │   ├── features.py                 # structural features + train-only scaling
 │   ├── metrics.py                  # frozen metrics + horizon evaluation
+│   ├── plots.py                    # training curves and seed box-plots
 │   ├── splits.py                   # temporal masks
 │   └── models/
 │       ├── classical.py            # Random Forest + XGBoost
 │       ├── graphsage.py            # two-layer GraphSAGE
+│       ├── h2gcn.py                # H2GCN heterophily baseline
 │       └── node2vec.py             # Node2Vec + Logistic Regression
 ├── tests/
 ├── LICENSE
@@ -111,7 +113,7 @@ pip install pyg-lib -f https://data.pyg.org/whl/torch-${TORCH}+${CUDA}.html
 The first run downloads the dataset through PyG into `data/`.
 
 ```bash
-# Full MVP: Random Forest, XGBoost, Node2Vec, and GraphSAGE
+# Full MVP: Random Forest, XGBoost, Node2Vec, GraphSAGE, and H2GCN
 elliptic-fraud --data-dir data --output-dir outputs --models all
 
 # Only tabular baselines (fastest first run after data download)
@@ -119,13 +121,14 @@ elliptic-fraud --models classical
 
 # Run one graph baseline
 elliptic-fraud --models graphsage
+elliptic-fraud --models h2gcn
 elliptic-fraud --models node2vec
 ```
 
 Equivalent module invocation:
 
 ```bash
-python -m elliptic_fraud.cli --models all --seed 42 --graphsage-epochs 20
+python -m elliptic_fraud.cli --models all --seeds 42,123,456 --graphsage-epochs 20 --h2gcn-epochs 20
 ```
 
 To use fewer GraphSAGE epochs for a smoke run, pass `--graphsage-epochs 3`. The proposal's fallback check uses 20 epochs by default.
@@ -143,13 +146,19 @@ outputs/
 │   ├── xgboost_engineered.joblib
 │   ├── node2vec_logistic.joblib
 │   ├── node2vec_embeddings.npy
-│   └── graphsage.pt
-└── reports/
-    ├── metrics_by_horizon.csv
-    └── experiment_summary.json
+│   ├── graphsage.pt
+│   └── h2gcn.pt
+├── reports/
+│   ├── metrics_by_horizon.csv
+│   └── experiment_summary.json
+└── figures/
+    ├── {model_name}_curves.png      # per-model train loss (solid) + val PR-AUC (dashed)
+    └── confidence_intervals.png     # validation PR-AUC box-plot across seeds
 ```
 
-`metrics_by_horizon.csv` contains model, horizon, number of evaluated labeled nodes, number of illicit nodes, PR-AUC, ROC-AUC, and illicit-class F1. `experiment_summary.json` records class counts, the temporal split, validation PR-AUC values, F1 thresholds, and the fallback decision.
+`metrics_by_horizon.csv` contains model, horizon, number of evaluated labeled nodes, number of illicit nodes, PR-AUC, ROC-AUC, illicit-class F1, and fixed-recall operating points. `experiment_summary.json` records class counts, the temporal split, validation PR-AUC values (including per-seed scores), F1 thresholds, the GraphSAGE-vs-classical fallback decision, and figure paths.
+
+Training-curve figures use a shared seed color map (`42` blue, `123` orange, `456` green): solid lines are training loss (left axis) and dashed lines are validation PR-AUC (right axis, scaled to `[0, 1]`). `confidence_intervals.png` is a separate box-plot of per-seed validation PR-AUC with the same seed colors on the overlaid points.
 
 No experimental scores are included in this repository before a real run. Do not add fabricated or illustrative scores to the results table.
 
@@ -170,9 +179,9 @@ The fallback is triggered when the best GraphSAGE validation PR-AUC observed dur
 - [x] Fit every `StandardScaler` on the current training indices only.
 - [x] Select the F1 threshold on validation data, never on the test set.
 - [x] Report PR-AUC by forecast horizon as well as the full 35–49 test window.
-- [x] Use a fixed random seed (default `42`).
+- [x] Use a fixed random seed (defaults `42, 123, 456`).
 - [x] Keep raw dataset files and generated artifacts out of Git.
-- [ ] Repeat final runs across multiple seeds and report variability (planned after MVP v0).
+- [x] Repeat final runs across multiple seeds and report variability in figures and JSON.
 - [ ] Add an inductive/streaming evaluation where future topology is unavailable (planned).
 
 ## Tests
@@ -183,14 +192,13 @@ The tests use small synthetic graphs and do not download Elliptic data.
 pytest -q
 ```
 
-## Known limitations / MVP v1 ideas
+## Known limitations
 
 - Full-graph Node2Vec requires a compatible PyG sampling extension and can be computationally expensive.
-- GraphSAGE and Node2Vec use a transductive graph view; a strict future-only topology protocol is not implemented yet.
+- GraphSAGE, H2GCN, and Node2Vec use a transductive graph view; a strict future-only topology protocol is not the default evaluation.
 - NetworkX structural feature extraction is CPU-based and may be the slowest preprocessing stage.
-- The current evaluation uses a single chronological validation window and one seed.
-- No model calibration, confidence intervals, threshold-at-fixed-recall analysis, or deployment/streaming inference API is included.
-- H2GCN and other heterophily-aware architectures are intentionally out of scope for MVP v0; GraphSAGE is the simple message-passing baseline from the proposal.
+- No deployment or streaming inference API is included.
+- FAGCN and other heterophily-aware variants remain optional follow-ups; H2GCN is the heterophily baseline included here.
 
 ## Data and paper references
 

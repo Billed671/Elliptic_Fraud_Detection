@@ -15,15 +15,14 @@ def test_graphsage_masks_future_neighbors():
     assert causal.tolist() == [[0], [1]]
 
 
-def test_graphsage_forward_uses_causal_edges():
+def test_graphsage_forward_is_transductive_full_graph():
     torch.manual_seed(0)
     model = GraphSAGE(in_channels=2, hidden_channels=4, dropout=0.0)
     model.eval()
     x = torch.tensor([[1.0, 0.0], [0.0, 1.0], [0.5, 0.5]])
     edge_index = torch.tensor([[0, 2], [2, 0]], dtype=torch.long)
-    node_time = torch.tensor([1, 2, 3], dtype=torch.long)
     with torch.no_grad():
-        out = model(x, edge_index, node_time)
+        out = model(x, edge_index)
     assert out.shape == (3,)
     assert torch.isfinite(out).all()
 
